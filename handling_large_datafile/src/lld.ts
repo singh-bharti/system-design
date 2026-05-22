@@ -1,16 +1,16 @@
 /**
  * ==================== HANDLING 5GB DATA FILE - LOW LEVEL DESIGN ====================
- * 
+ *
  * Interview Problem: Design a system to handle a 5GB data file
- * 
+ *
  * Constraints:
  * - Max memory available: 8-16GB (can't load entire file)
  * - Need to support upload, download, processing
  * - Need to handle failures (resumable)
  * - Need to support concurrent operations
- * 
+ *
  * ==================== APPROACH ====================
- * 
+ *
  * 1. Chunked Upload/Download (5MB chunks)
  * 2. Streaming (constant memory footprint)
  * 3. Compression (reduce storage)
@@ -41,13 +41,13 @@ interface UploadSession {
 
 /**
  * OPERATION 1: INITIATE UPLOAD
- * 
+ *
  * Flow:
  * 1. Client sends: fileName, fileSize, mimeType
  * 2. Server calculates chunk count (5GB / 5MB = 1024 chunks)
  * 3. Server creates session in Redis (stores state)
  * 4. Return: fileId, sessionId, totalChunks, chunkSize
- * 
+ *
  * Why?
  * - Split large file into manageable chunks
  * - Enables parallel uploads + resume capability
@@ -246,7 +246,10 @@ class UploadManager {
    * Benefits: 50-70% size reduction
    * Trade-off: CPU usage for compression/decompression
    */
-  async compressFile(inputPath: string, algorithm: 'gzip' | 'zstd' = 'gzip'): Promise<void> {
+  async compressFile(
+    inputPath: string,
+    algorithm: 'gzip' | 'zstd' = 'gzip',
+  ): Promise<void> {
     const zlib = require('zlib');
     const fs = require('fs');
 
@@ -258,82 +261,5 @@ class UploadManager {
     input.pipe(compress).pipe(output);
   }
 }
-
-// ==================== KEY DESIGN DECISIONS ====================
-
-/**
- * 1. WHY CHUNKS (5MB)?
- *    - Can retry individual chunks
- *    - Resume from last successful chunk
- *    - Upload in parallel from client
- *    - Server memory stays constant
- *
- * 2. WHY STREAMING?
- *    - Read file in 64KB blocks
- *    - Process immediately, discard
- *    - Memory: 64KB vs 5GB
- *    - CPU: Continuous processing (no pause)
- *
- * 3. WHY REDIS?
- *    - Fast tracking of uploaded chunks
- *    - Session management with TTL
- *    - Rate limiting (5000 req/sec)
- *    - Idempotency checks (prevent duplicate uploads)
- *
- * 4. WHY COMPRESSION?
- *    - 5GB → 1.5GB (70% reduction)
- *    - Trade: 5 min (compression) for storage savings
- *    - Use case: Long-term storage
- *
- * 5. WHY ASYNC QUEUE (Kafka)?
- *    - Heavy processing (indexing, transformation)
- *    - Decoupled from upload
- *    - Can scale horizontally
- *    - Retry on failure
- */
-
-// ==================== COMPLEXITY ANALYSIS ====================
-
-/**
- * OPERATION          MEMORY    TIME              THROUGHPUT
- * -----------------  --------  ----------------  ----------------------
- * Initiate Upload    O(1)      O(1)              Instant
- * Upload Chunk       O(M)      O(M) M=chunk      5MB/chunk = 1min total
- * Stream File        O(1)      O(n) n=file size  5GB/min
- * Download Range     O(R)      O(R) R=range      10MB/s
- * Compress           O(1)      O(n)              1GB/min
- * Verify (Checksum)  O(1)      O(n)              1GB/min
- */
-
-// ==================== INTERVIEW TALKING POINTS ====================
-
-/**
- * Q: How would you handle a 5GB file that doesn't fit in memory?
- * A: Use streaming + chunking:
- *    1. Split into 5MB chunks (1024 chunks)
- *    2. Upload each chunk individually with resume capability
- *    3. Stream process without loading entire file
- *    4. Use Redis to track progress
- *
- * Q: How to ensure reliability?
- * A: 
- *    1. Checksums for each chunk (verify integrity)
- *    2. Session with TTL (cleanup incomplete uploads)
- *    3. Idempotency keys (prevent duplicate chunks)
- *    4. Track uploaded chunks (resume from failure)
- *
- * Q: How to scale this?
- *    A:
- *    1. Multiple upload servers (chunks go to different servers)
- *    2. Redis cluster (distributed cache)
- *    3. Kafka queue (async processing workers)
- *    4. S3/GCS (persistent storage)
- *
- * Q: Trade-offs?
- *    A:
- *    - Streaming: CPU vs Memory (choose streaming for large files)
- *    - Chunks: Upload time vs reliability (5MB optimal)
- *    - Compression: Time vs Storage (use for archives, not real-time)
- */
 
 export { UploadManager, FileMetadata, UploadSession };
